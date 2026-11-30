@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Физ-песочница для роликов</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f12;--pn:#151c21;--ln:#2b373e;--ac:#e8e39a;--vi:#8b7bff;--tx:#e9eee9;--mu:#8fa0a6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*:before,*:after{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+.stage{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding:8px 0 6px;display:flex;justify-content:center}
+#c{height:50svh;max-height:calc(100vw * 16 / 9);aspect-ratio:9/16;border-radius:14px;background:#06080a;border:1px solid var(--ln);touch-action:manipulation}
+.bar,.chips{display:flex;gap:8px;padding:6px 12px;overflow-x:auto;scrollbar-width:none}
+.bar button,.chips button{flex:none;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--ln);background:var(--pn);color:var(--tx);font:inherit}
+.chips button[aria-pressed=true]{border-color:var(--ac);color:var(--ac);background:#1d2420}
+.bar button:active{background:#1d2a30}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.panel{margin:8px 12px;padding:6px 14px 12px;border:1px solid var(--ln);border-radius:16px;background:var(--pn)}
+.row{padding:8px 0}
+.row div{display:flex;justify-content:space-between;color:var(--mu);font-size:13px}
+.row b{color:var(--ac);font-weight:600}
+input[type=range]{width:100%;height:32px;accent-color:var(--vi);margin:0}
+.hint{margin:4px 16px 24px;color:var(--mu);font-size:13px}
+.fx{display:none;position:absolute;top:calc(env(safe-area-inset-top,0px) + 10px);right:10px;min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--ln);background:rgba(21,28,33,.85);color:var(--tx);font:inherit}
+body.fs{overflow:hidden}
+body.fs .stage{position:fixed;inset:0;padding:0;background:#000;align-items:center;z-index:20}
+body.fs #c{height:min(100svh,calc(100vw * 16 / 9));max-height:none;border:0;border-radius:0}
+body.fs .fx{display:block}
+</style>
+</head>
+<body>
+<div class="stage"><canvas id="c" aria-label="Живой предпросмотр"></canvas><button class="fx" id="fx">Выйти</button></div>
+<div class="bar">
+<button id="pp">Пауза</button><button id="fsb">На весь экран</button><button id="rs">Сначала</button><button id="rnd">Случайно</button><button id="df">По умолчанию</button>
+</div>
+<div class="chips" id="chips"></div>
+<div class="panel" id="panel"></div>
+<p class="hint">Живой предпросмотр. Пунктир — область, которая обычно попадает под вебку. Тап по экрану добавляет шарик.</p>
+<script>
+const W=540,H=960,TAU=Math.PI*2,CX=270,CY=480;
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const SL=[['speed','Скорость',.3,2,.05],['grav','Гравитация',0,1600,10],['size','Размер шарика',5,28,1],['bounce','Упругость',.5,1.1,.01],['count','Количество',1,14,1],['spin','Вращение',0,3,.1],['hue','Цвет',0,360,5]];
+const rnd=(a,b)=>a+Math.random()*(b-a);
+let P={},cur,balls,rings,segs,pegs,cells,parts,tgt,t0,t,timer,paused=false,spawnT;
+const col=(h,l=62)=>`hsl(${(P.hue+h)%360} 90% ${l}%)`;
+const mk=(x,y,a,s,h)=>({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,h,r:P.size,tr:[]});
+
+function ringsBuild(o){
+ const n=P.count,st=(250-45)/n;
+ for(let i=0;i<n;i++)rings.push({R:45+(i+1)*st,th:o.th,gw:o.gw,rot:i*1.3,w0:(i%2?1:-1)*(.4+.12*i),w:0,h:i*(360/n)});
+ for(let k=0;k<o.balls;k++)balls.push(mk(CX,CY,rnd(0,TAU),300,k*70));
+}
+function funnelBuild(){
+ const n=Math.max(2,Math.round(P.count/2)),h=440/n,L=[],R=[];
+ for(let i=0;i<n;i++){const y=220+i*h;
+  segs.push([130,y,185,y+h*.4],[185,y+h*.4,130,y+h*.8],[130,y+h*.8,130,y+h],[410,y,355,y+h*.4],[355,y+h*.4,410,y+h*.8],[410,y+h*.8,410,y+h]);}
+ segs.push([130,220,410,220],[130,660,250,820],[410,660,290,820]);
+ tgt={x:250,y:816,w:40};
+ balls.push(mk(CX,250,rnd(0,TAU),120,60));
+}
+function honeyBuild(){
+ rings.push({R:240,th:6,gw:0,rot:0,w0:0,w:0,h:0});
+ const sp=170/P.count*1.05,N=Math.ceil(170/sp)+1;
+ for(let j=-N;j<=N;j++)for(let i=-N;i<=N;i++){
+  const x=CX+i*sp+(j&1?sp/2:0),y=CY+j*sp*.866,d=Math.hypot(x-CX,y-CY);
+  if(d<=170)cells.push({x,y,r:sp*.47,h:Math.atan2(y-CY,x-CX)*57.3+d*.6,dead:false});}
+ balls.push(mk(CX,CY-205,rnd(0,TAU),500,0));
+}
+function plinkoBuild(){
+ const n=P.count+3,gy=500/n;
+ for(let j=0;j<n;j++)for(let x=(j&1?60:30);x<W;x+=60)pegs.push({x,y:250+j*gy,r:7});
+ for(let x=0;x<=W;x+=60)segs.push([x,790,x,900]);
+ segs.push([0,900,W,900],[0,0,0,900],[W,0,W,900]);spawnT=0;
+}
+const PR=[
+{n:'Спираль',d:{grav:250,count:8,size:9,bounce:1,spin:1},b:()=>ringsBuild({th:5,gw:.9,balls:1})},
+{n:'Воронка',d:{grav:900,count:8,size:10,bounce:.85,spin:1},b:funnelBuild},
+{n:'Сота',d:{grav:0,count:8,size:11,bounce:1,spin:1},b:honeyBuild,keep:520},
+{n:'Одно кольцо',d:{grav:700,count:1,size:12,bounce:.95,spin:1},b:()=>{rings.push({R:220,th:6,gw:.8,rot:0,w0:.6,w:0,h:0});for(let i=0;i<P.count;i++)balls.push(mk(CX+rnd(-40,40),CY-80,rnd(0,TAU),200,i*40));},one:1},
+{n:'Радуга',d:{grav:500,count:6,size:8,bounce:.95,spin:1},b:()=>ringsBuild({th:12,gw:.7,balls:5})},
+{n:'Плинко',d:{grav:900,count:8,size:9,bounce:.7,spin:1},b:plinkoBuild}
+];
+
+function reset(){
+ balls=[];rings=[];segs=[];pegs=[];cells=[];parts=[];tgt=null;t0=t=0;timer=0;spawnT=0;
+ cur.b();
+}
+function setPreset(i,keep){
+ cur=PR[i];
+ document.querySelectorAll('#chips button').forEach((b,k)=>b.setAttribute('aria-pressed',k==i));
+ P=Object.assign({hue:P.hue||45,speed:P.speed||1},cur.d);
+ drawSliders();reset();
+}
+function drawSliders(){
+ const pn=document.getElementById('panel');pn.innerHTML='';
+ SL.forEach(([k,l,a,b,s])=>{
+  const r=document.createElement('div');r.className='row';
+  r.innerHTML=`<div><span>${l}</span><b id="v_${k}"></b></div><input type="range" min="${a}" max="${b}" step="${s}" aria-label="${l}">`;
+  const inp=r.querySelector('input'),v=r.querySelector('b');
+  inp.value=P[k];v.textContent=P[k];
+  inp.oninput=()=>{P[k]=+inp.value;v.textContent=inp.value;if(k=='count')reset();if(k=='size')balls.forEach(b=>b.r=P.size);};
+  pn.appendChild(r);
+ });
+}
+function colRing(b,r){
+ if(r.dead)return;
+ const dx=b.x-CX,dy=b.y-CY,d=Math.hypot(dx,dy)||1,hw=r.th/2+b.r;
+ if(Math.abs(d-r.R)>=hw)return;
+ if(r.gw>0){let a=(Math.atan2(dy,dx)-r.rot)%TAU;if(a<0)a+=TAU;if(a<r.gw)return;}
+ const nx=dx/d,ny=dy/d,s=d>r.R?1:-1;
+ b.x=CX+nx*(r.R+s*hw);b.y=CY+ny*(r.R+s*hw);
+ const vn=b.vx*nx+b.vy*ny;
+ if(vn*s<0){b.vx-=(1+P.bounce)*vn*nx;b.vy-=(1+P.bounce)*vn*ny;}
+}
+function colPt(b,px,py,rad){
+ const dx=b.x-px,dy=b.y-py,d=Math.hypot(dx,dy);
+ if(d>=b.r+rad||d==0)return false;
+ const nx=dx/d,ny=dy/d;b.x=px+nx*(b.r+rad);b.y=py+ny*(b.r+rad);
+ const vn=b.vx*nx+b.vy*ny;
+ if(vn<0){b.vx-=(1+P.bounce)*vn*nx;b.vy-=(1+P.bounce)*vn*ny;}
+ return true;
+}
+function colSeg(b,s){
+ const [x1,y1,x2,y2]=s,ex=x2-x1,ey=y2-y1;
+ let u=((b.x-x1)*ex+(b.y-y1)*ey)/(ex*ex+ey*ey);u=Math.max(0,Math.min(1,u));
+ colPt(b,x1+ex*u,y1+ey*u,2);
+}
+function burst(x,y,h,n=8){for(let i=0;i<n;i++){const a=rnd(0,TAU),s=rnd(60,260);parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:1,h});}}
+function spawnRing(b){b.x=CX;b.y=CY;const a=rnd(0,TAU);b.vx=Math.cos(a)*300;b.vy=Math.sin(a)*300;b.tr=[];b.sd=[];}
+
+function step(dt){
+ t+=dt;const sub=4,h=dt/sub;
+ for(let s=0;s<sub;s++){
+  rings.forEach(r=>{r.w=r.w0*P.spin;r.rot+=r.w*h;});
+  for(const b of balls){
+   b.vy+=P.grav*h;b.x+=b.vx*h;b.y+=b.vy*h;
+   rings.forEach(r=>colRing(b,r));
+   segs.forEach(q=>colSeg(b,q));
+   pegs.forEach(p=>{if(colPt(b,p.x,p.y,p.r)&&Math.random()<.2)burst(p.x,p.y,b.h,2);});
+   for(const c of cells)if(!c.dead&&colPt(b,c.x,c.y,c.r)){c.dead=true;burst(c.x,c.y,c.h);}
+   if(cur.keep&&P.grav<5){const v=Math.hypot(b.vx,b.vy)||1,k=cur.keep*P.speed/v;b.vx*=k;b.vy*=k;}
+  }
+ }
+ for(const b of balls){
+  b.tr.push([b.x,b.y]);if(b.tr.length>22)b.tr.shift();
+  const bd=Math.hypot(b.x-CX,b.y-CY);
+  b.sd=b.sd||[];
+  rings.forEach((r,ri)=>{if(r.gw<=0||r.dead)return;const s=bd>r.R;const was=b.sd[ri];b.sd[ri]=s;if(was!==undefined&&was!==s){r.dead=true;for(let i=0;i<28;i++){const a=r.rot+r.gw+rnd(0,TAU-r.gw);parts.push({x:CX+Math.cos(a)*r.R,y:CY+Math.sin(a)*r.R,vx:Math.cos(a)*rnd(60,260),vy:Math.sin(a)*rnd(60,260)-80,l:1,h:r.h});}}});
+  if(rings.length&&!cur.keep&&bd>330)spawnRing(b);
+  if(tgt&&b.y>tgt.y-b.r&&Math.abs(b.x-(tgt.x+tgt.w/2))<tgt.w/2+6&&!timer){burst(b.x,b.y,b.h,40);timer=t+1.2;}
+ }
+ if(cur.n=='Плинко'){
+  spawnT-=dt;if(spawnT<=0){spawnT=.3;balls.push(mk(rnd(30,W-30),200,0,0,rnd(0,360)));if(balls.length>70)balls.shift();}
+ }
+ if(cells.length&&cells.every(c=>c.dead)&&!timer)timer=t+1.2;
+ if(rings.some(r=>r.gw>0)&&rings.every(r=>r.gw==0||r.dead)&&!timer)timer=t+1.2;
+ if(!timer&&(cur.n=='Воронка')&&t>16)timer=t;
+ if(timer&&t>=timer)reset();
+ parts.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=500*dt;p.l-=dt*1.6;});
+ parts=parts.filter(p=>p.l>0);
+}
+function draw(){
+ const k=cv.width/W;g.setTransform(k,0,0,k,0,0);
+ g.clearRect(0,0,W,H);
+ g.setLineDash([6,8]);g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=1.5;
+ g.beginPath();g.moveTo(0,170);g.lineTo(W,170);g.moveTo(0,790);g.lineTo(W,790);g.stroke();g.setLineDash([]);
+ g.lineCap='round';
+ rings.forEach(r=>{if(r.dead)return;g.lineWidth=r.th;g.strokeStyle=cur.n=='Радуга'||cur.n=='Спираль'?col(r.h):col(0,78);g.shadowColor=g.strokeStyle;g.shadowBlur=14;
+  g.beginPath();g.arc(CX,CY,r.R,r.rot+r.gw,r.rot+TAU);g.stroke();});
+ g.shadowBlur=0;
+ g.lineWidth=4;g.strokeStyle='#e8e39a';
+ if(cur.n=='Воронка'){g.beginPath();segs.forEach(s=>{g.moveTo(s[0],s[1]);g.lineTo(s[2],s[3]);});g.stroke();}
+ else if(segs.length){g.strokeStyle='rgba(232,227,154,.6)';g.beginPath();segs.forEach(s=>{g.moveTo(s[0],s[1]);g.lineTo(s[2],s[3]);});g.stroke();}
+ if(tgt){g.fillStyle='#3ddc84';g.fillRect(tgt.x,tgt.y,tgt.w,10);}
+ pegs.forEach(p=>{g.fillStyle=col(40,80);g.beginPath();g.arc(p.x,p.y,p.r,0,TAU);g.fill();});
+ cells.forEach(c=>{if(c.dead)return;g.fillStyle=col(c.h,58);g.beginPath();g.arc(c.x,c.y,c.r,0,TAU);g.fill();});
+ balls.forEach(b=>{
+  b.tr.forEach((q,i)=>{g.globalAlpha=i/b.tr.length*.35;g.fillStyle=col(b.h);g.beginPath();g.arc(q[0],q[1],b.r*i/b.tr.length,0,TAU);g.fill();});
+  g.globalAlpha=1;g.shadowColor=col(b.h);g.shadowBlur=12;g.fillStyle=col(b.h,70);
+  g.beginPath();g.arc(b.x,b.y,b.r,0,TAU);g.fill();g.shadowBlur=0;
+ });
+ parts.forEach(p=>{g.globalAlpha=Math.max(0,p.l);g.fillStyle=col(p.h);g.fillRect(p.x-2,p.y-2,4,4);});
+ g.globalAlpha=1;
+}
+function fit(){const r=cv.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);cv.width=Math.round(r.width*d);cv.height=Math.round(r.height*d);}
+let last=0;
+function loop(ts){
+ const dt=Math.min(.033,(ts-last)/1000||0);last=ts;
+ if(!paused)step(dt*P.speed);
+ draw();requestAnimationFrame(loop);
+}
+const chips=document.getElementById('chips');
+PR.forEach((p,i)=>{const b=document.createElement('button');b.textContent=p.n;b.onclick=()=>setPreset(i);chips.appendChild(b);});
+document.getElementById('pp').onclick=e=>{paused=!paused;e.target.textContent=paused?'Дальше':'Пауза';};
+document.getElementById('rs').onclick=reset;
+document.getElementById('df').onclick=()=>setPreset(PR.indexOf(cur));
+document.getElementById('rnd').onclick=()=>{
+ SL.forEach(([k,l,a,b,s])=>{if(k=='speed')return;P[k]=Math.round((a+Math.random()*(b-a))/s)*s;});
+ P.count=Math.max(P.count,2);drawSliders();reset();
+};
+cv.addEventListener('pointerdown',e=>{
+ const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;
+ balls.push(mk(x,y,rnd(0,TAU),150,rnd(0,360)));if(balls.length>80)balls.shift();
+});
+function fs(on){
+ document.body.classList.toggle('fs',on);
+ if(on&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});
+ if(!on&&document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+ requestAnimationFrame(fit);
+}
+document.getElementById('fsb').onclick=()=>fs(true);
+document.getElementById('fx').onclick=()=>fs(false);
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&document.body.classList.contains('fs'))fs(false);else requestAnimationFrame(fit);});
+addEventListener('resize',fit);
+fit();P={hue:45,speed:1};setPreset(0);requestAnimationFrame(loop);
+</script>
+</body>
+</html>
